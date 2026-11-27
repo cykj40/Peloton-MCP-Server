@@ -1,6 +1,6 @@
 import { matchesWorkoutDateRange, type WorkoutDateRange } from '../utils/workoutDates.js';
 import { PelotonWorkout, MuscleGroupData, MuscleImpactData, WorkoutStats } from '../types/index.js';
-import { Discipline, MUSCLE_INTENSITY_MAP } from '../constants.js';
+import { Discipline, MUSCLE_INTENSITY_MAP, NON_VISUAL_MUSCLES } from '../constants.js';
 
 function isDiscipline(value: string): value is Discipline {
   return value in MUSCLE_INTENSITY_MAP;
@@ -139,11 +139,10 @@ export function calculateMuscleActivity(
   }
 
   // Convert to percentages, exclude non-visual muscles
-  const excludedMuscles = ['heart', 'mind', 'lungs', 'full_body'];
   const musclePercentages: MuscleGroupData = {};
 
   for (const [muscle, data] of Object.entries(muscleImpact)) {
-    if (!excludedMuscles.includes(muscle)) {
+    if (!NON_VISUAL_MUSCLES.includes(muscle)) {
       musclePercentages[formatMuscleName(muscle)] = Math.round((data.score / totalScore) * 100);
     }
   }
@@ -205,33 +204,47 @@ export function calculateWorkoutStats(
   };
 }
 
+export function classifyTrainingType(discipline: string): 'cardio' | 'strength' | 'mobility' | null {
+  switch (discipline.toLowerCase()) {
+    case 'cycling':
+    case 'running':
+    case 'walking':
+    case 'cardio':
+      return 'cardio';
+    case 'strength':
+      return 'strength';
+    case 'yoga':
+    case 'stretching':
+    case 'meditation':
+      return 'mobility';
+    default:
+      console.error(`[Analytics] Unknown discipline "${discipline}", excluding from training minutes`);
+      return null;
+  }
+}
+
 /**
- * Analyze training balance
+ * Analyze muscle balance and total minutes by training type.
  */
-export function analyzeTrainingBalance(muscleImpact: MuscleImpactData): {
+export function analyzeTrainingBalance(muscleImpact: MuscleImpactData, workouts: PelotonWorkout[]): {
   upperBody: number;
   lowerBody: number;
   balanced: boolean;
   cardioScore: number;
   strengthScore: number;
+  mobilityScore: number;
 } {
   const upperBodyMuscles = ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'forearms', 'upper_back'];
   const lowerBodyMuscles = ['quadriceps', 'hamstrings', 'calves', 'glutes'];
 
   let upperBodyScore = 0;
   let lowerBodyScore = 0;
-  let cardioScore = 0;
-  let strengthScore = 0;
 
   for (const [muscle, data] of Object.entries(muscleImpact)) {
     if (upperBodyMuscles.includes(muscle)) {
       upperBodyScore += data.score;
-      strengthScore += data.score;
     } else if (lowerBodyMuscles.includes(muscle)) {
       lowerBodyScore += data.score;
-      strengthScore += data.score;
-    } else if (muscle === 'heart' || muscle === 'lungs') {
-      cardioScore += data.score;
     }
   }
 
@@ -242,12 +255,21 @@ export function analyzeTrainingBalance(muscleImpact: MuscleImpactData): {
   // Balanced if within 60/40 to 40/60 range
   const balanced = upperBodyPercentage >= 40 && upperBodyPercentage <= 60;
 
+  const secondsByType = { cardio: 0, strength: 0, mobility: 0 };
+  for (const workout of workouts) {
+    const trainingType = classifyTrainingType(workout.fitness_discipline);
+    if (trainingType !== null) {
+      secondsByType[trainingType] += workout.duration;
+    }
+  }
+
   return {
     upperBody: upperBodyPercentage,
     lowerBody: lowerBodyPercentage,
     balanced,
-    cardioScore: Math.round(cardioScore),
-    strengthScore: Math.round(strengthScore),
+    cardioScore: Math.round(secondsByType.cardio / 60),
+    strengthScore: Math.round(secondsByType.strength / 60),
+    mobilityScore: Math.round(secondsByType.mobility / 60),
   };
 }
 

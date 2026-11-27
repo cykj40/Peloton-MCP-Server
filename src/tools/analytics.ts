@@ -237,7 +237,7 @@ export async function handleAnalyticsTool(
     const startTimestamp = Math.floor((Date.now() - days * 24 * 60 * 60 * 1000) / 1000);
     const filtered = workouts.filter((workout) => workout.created_at >= startTimestamp);
     const muscleImpact = calculateMuscleImpact(filtered);
-    const balance = analyzeTrainingBalance(muscleImpact);
+    const balance = analyzeTrainingBalance(muscleImpact, filtered);
 
     if (params.response_format === 'json') {
       return {
@@ -252,8 +252,9 @@ export async function handleAnalyticsTool(
     markdown += `- **Lower Body:** ${balance.lowerBody}%\n`;
     markdown += `- **Status:** ${balance.balanced ? 'Balanced' : 'Imbalanced'}\n\n`;
     markdown += `## Training Type\n`;
-    markdown += `- **Cardio Score:** ${balance.cardioScore}\n`;
-    markdown += `- **Strength Score:** ${balance.strengthScore}\n`;
+    markdown += `- **Cardio:** ${balance.cardioScore} min\n`;
+    markdown += `- **Strength:** ${balance.strengthScore} min\n`;
+    markdown += `- **Mobility:** ${balance.mobilityScore} min\n`;
 
     return { content: [{ type: 'text', text: markdown }] };
   } catch (error: unknown) {

@@ -87,3 +87,5 @@ export const MUSCLE_INTENSITY_MAP = {
 
 export type Discipline = keyof typeof MUSCLE_INTENSITY_MAP;
 export type MuscleKey = keyof (typeof MUSCLE_INTENSITY_MAP)[Discipline];
+
+export const NON_VISUAL_MUSCLES: readonly string[] = ['heart', 'mind', 'lungs', 'full_body'];

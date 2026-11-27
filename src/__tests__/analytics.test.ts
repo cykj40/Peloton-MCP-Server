@@ -1,8 +1,10 @@
+import { vi } from 'vitest';
 import {
   analyzeTrainingBalance,
   calculateMuscleActivity,
   calculateMuscleImpact,
   calculateWorkoutStats,
+  classifyTrainingType,
   formatMuscleName,
   getMuscleIntensity,
 } from '../services/analytics.js';
@@ -118,11 +120,77 @@ describe('analytics service', () => {
   });
 
   describe('analyzeTrainingBalance', () => {
+    it('counts a cycling-only week as cardio minutes', () => {
+      const workouts = [makeMockWorkout({ fitness_discipline: 'cycling', duration: 1800 })];
+
+      expect(analyzeTrainingBalance(calculateMuscleImpact(workouts), workouts)).toMatchObject({
+        cardioScore: 30,
+        strengthScore: 0,
+        mobilityScore: 0,
+      });
+    });
+
+    it('totals minutes for a mixed week of cycling, strength, and yoga', () => {
+      const workouts = [
+        makeMockWorkout({ id: 'ride', fitness_discipline: 'cycling', duration: 1800 }),
+        makeMockWorkout({ id: 'lift', fitness_discipline: 'strength', duration: 1200 }),
+        makeMockWorkout({ id: 'yoga', fitness_discipline: 'yoga', duration: 2700 }),
+      ];
+
+      expect(analyzeTrainingBalance(calculateMuscleImpact(workouts), workouts)).toMatchObject({
+        cardioScore: 30,
+        strengthScore: 20,
+        mobilityScore: 45,
+      });
+    });
+
+    it('rounds minutes after summing workout durations by type', () => {
+      const workouts = ['a', 'b', 'c'].map(id =>
+        makeMockWorkout({ id, fitness_discipline: 'cycling', duration: 1230 })
+      );
+
+      expect(analyzeTrainingBalance({}, workouts).cardioScore).toBe(62);
+    });
+
+    it('matches workout disciplines case-insensitively', () => {
+      const lowerCase = makeMockWorkout({ fitness_discipline: 'cycling', duration: 1800 });
+      const mixedCase = makeMockWorkout({ fitness_discipline: 'Cycling', duration: 1800 });
+
+      const lowerCaseScore = analyzeTrainingBalance({}, [lowerCase]).cardioScore;
+      expect(analyzeTrainingBalance({}, [mixedCase]).cardioScore).toBe(lowerCaseScore);
+      expect(lowerCaseScore).toBe(30);
+    });
+
+    it('logs an unknown rowing discipline once and excludes it from all training scores', () => {
+      const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const workouts = [makeMockWorkout({ fitness_discipline: 'rowing', duration: 1800 })];
+
+        expect(analyzeTrainingBalance({}, workouts)).toMatchObject({
+          cardioScore: 0,
+          strengthScore: 0,
+          mobilityScore: 0,
+        });
+        expect(log).toHaveBeenCalledTimes(1);
+        expect(log).toHaveBeenCalledWith(expect.stringContaining('rowing'));
+      } finally {
+        log.mockRestore();
+      }
+    });
+
+    it('returns zero training minutes for empty workouts', () => {
+      expect(analyzeTrainingBalance({}, [])).toMatchObject({
+        cardioScore: 0,
+        strengthScore: 0,
+        mobilityScore: 0,
+      });
+    });
+
     it('detects balanced and imbalanced distributions', () => {
       const balanced = analyzeTrainingBalance({
         chest: { score: 50, workouts: 1 },
         quadriceps: { score: 50, workouts: 1 },
-      });
+      }, []);
       expect(balanced.upperBody).toBe(50);
       expect(balanced.lowerBody).toBe(50);
       expect(balanced.balanced).toBe(true);
@@ -130,7 +198,7 @@ describe('analytics service', () => {
       const upperHeavy = analyzeTrainingBalance({
         chest: { score: 80, workouts: 1 },
         quadriceps: { score: 20, workouts: 1 },
-      });
+      }, []);
       expect(upperHeavy.upperBody).toBe(80);
       expect(upperHeavy.lowerBody).toBe(20);
       expect(upperHeavy.balanced).toBe(false);
@@ -138,10 +206,20 @@ describe('analytics service', () => {
       const lowerHeavy = analyzeTrainingBalance({
         chest: { score: 20, workouts: 1 },
         quadriceps: { score: 80, workouts: 1 },
-      });
+      }, []);
       expect(lowerHeavy.upperBody).toBe(20);
       expect(lowerHeavy.lowerBody).toBe(80);
       expect(lowerHeavy.balanced).toBe(false);
+    });
+  });
+
+  describe('classifyTrainingType', () => {
+    it('classifies every supported fitness discipline by training type', () => {
+      expect(['cycling', 'running', 'walking', 'cardio'].map(classifyTrainingType))
+        .toEqual(['cardio', 'cardio', 'cardio', 'cardio']);
+      expect(classifyTrainingType('strength')).toBe('strength');
+      expect(['yoga', 'stretching', 'meditation'].map(classifyTrainingType))
+        .toEqual(['mobility', 'mobility', 'mobility']);
     });
   });
 

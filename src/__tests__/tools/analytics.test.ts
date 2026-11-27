@@ -71,25 +71,39 @@ describe('handleAnalyticsTool', () => {
     expect(parsed.total_workouts).toBe(2);
   });
 
-  it('handles peloton_training_balance markdown and json', async () => {
+  describe('peloton_training_balance', () => {
     const client = {
-      getRecentWorkouts: vi.fn().mockResolvedValue(workouts),
+      getRecentWorkouts: vi.fn().mockResolvedValue([
+        ...workouts,
+        makeMockWorkout({ id: 'c', fitness_discipline: 'strength', duration: 1200 }),
+        makeMockWorkout({ id: 'd', fitness_discipline: 'yoga', duration: 2700 }),
+        makeMockWorkout({ id: 'old', created_at: Math.floor(Date.now() / 1000) - 91 * 86400 }),
+      ]),
     } as unknown as Parameters<typeof handleAnalyticsTool>[2];
 
-    const markdown = await handleAnalyticsTool(
-      'peloton_training_balance',
-      { period: '90_days', response_format: 'markdown' },
-      client
-    );
-    expect(markdown.content[0]?.text).toContain('# Training Balance');
+    it('shows cardio, strength, and mobility minutes in markdown', async () => {
+      const markdown = await handleAnalyticsTool(
+        'peloton_training_balance',
+        { period: '90_days', response_format: 'markdown' },
+        client
+      );
+      expect(markdown.content[0]?.text).toContain('# Training Balance');
+      expect(markdown.content[0]?.text).toContain('**Cardio:** 50 min');
+      expect(markdown.content[0]?.text).toContain('**Strength:** 20 min');
+      expect(markdown.content[0]?.text).toContain('**Mobility:** 45 min');
+    });
 
-    const json = await handleAnalyticsTool(
-      'peloton_training_balance',
-      { period: '90_days', response_format: 'json' },
-      client
-    );
-    const parsed = JSON.parse(json.content[0]?.text ?? '{}') as { balance: { upperBody: number } };
-    expect(parsed.balance.upperBody).toBeGreaterThanOrEqual(0);
+    it('includes filtered training minutes and mobilityScore in JSON', async () => {
+      const json = await handleAnalyticsTool(
+        'peloton_training_balance',
+        { period: '90_days', response_format: 'json' },
+        client
+      );
+      const parsed = JSON.parse(json.content[0]?.text ?? '{}');
+      expect(parsed.balance.upperBody).toBeGreaterThanOrEqual(0);
+      expect(parsed.balance).toMatchObject({ cardioScore: 50, strengthScore: 20, mobilityScore: 45 });
+      expect(json.structuredContent).toEqual(parsed);
+    });
   });
 
   it('handles empty workouts for all tools', async () => {
