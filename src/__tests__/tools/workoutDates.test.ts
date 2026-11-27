@@ -22,6 +22,8 @@ const fixtures = [
   ['exclusive-end', '2026-10-09T04:00:00Z'],
 ].map(([id, iso]) => makeMockWorkout({ id: id!, created_at: Date.parse(iso!) / 1000 }));
 const todayIds = ['last-second', 'new-york-2330', 'today-ride', 'start-boundary'];
+const TODAY_START = '2026-10-08T04:00:00.000Z';
+const TODAY_LAST_MS = '2026-10-09T03:59:59.999Z';
 
 describe.each(['peloton_get_workouts', 'peloton_workout_stats'] as const)('%s calendar-date regression', tool => {
   let client: PelotonClient;
@@ -54,38 +56,46 @@ describe.each(['peloton_get_workouts', 'peloton_workout_stats'] as const)('%s ca
     if (!first || first.type !== 'text') throw Error('Missing tool text');
     return first.text;
   }
-  async function expectWorkouts(dates: { start_date?: string; end_date?: string }, ids: string[]) {
+  async function expectWorkouts(
+    dates: { start_date?: string; end_date?: string },
+    ids: string[],
+    [periodStart, periodEnd]: [string, string], // Stats only: requested bound, else first/last workout.
+  ) {
     const result = JSON.parse(await call(dates));
     expect(result.total_workouts).toBe(ids.length);
     if (tool === 'peloton_get_workouts') expect(result.workouts.map((workout: { id: string }) => workout.id)).toEqual(ids);
-    else if (ids.length) {
-      const selected = fixtures.filter(workout => ids.includes(workout.id));
-      expect(result.period_start).toBe(new Date(Math.min(...selected.map(workout => workout.created_at)) * 1000).toISOString());
-      expect(result.period_end).toBe(new Date(Math.max(...selected.map(workout => workout.created_at)) * 1000).toISOString());
+    else {
+      expect(result.period_start).toBe(periodStart);
+      expect(result.period_end).toBe(periodEnd);
     }
   }
   it('replays start_date = end_date = today, including 23:30 New York on the next UTC day', async () => {
-    await expectWorkouts({ start_date: '2026-10-08', end_date: '2026-10-08' }, todayIds);
+    await expectWorkouts({ start_date: '2026-10-08', end_date: '2026-10-08' }, todayIds, [TODAY_START, TODAY_LAST_MS]);
   });
   it('includes today in the last seven calendar days, with inclusive start and exclusive end', async () => {
-    await expectWorkouts({ start_date: '2026-10-02', end_date: '2026-10-08' }, [...todayIds, 'before-start', 'yesterday', 'six-days-ago']);
+    await expectWorkouts({ start_date: '2026-10-02', end_date: '2026-10-08' }, [...todayIds, 'before-start', 'yesterday', 'six-days-ago'],
+      ['2026-10-02T04:00:00.000Z', TODAY_LAST_MS]);
   });
   it('supports a start-only filter at local midnight', async () => {
     const ids = tool === 'peloton_get_workouts' ? todayIds : ['exclusive-end', ...todayIds];
-    await expectWorkouts({ start_date: '2026-10-08' }, ids);
+    await expectWorkouts({ start_date: '2026-10-08' }, ids, [TODAY_START, '2026-10-09T04:00:00.000Z']);
   });
   it('supports an end-only filter through the last second of the local day', async () => {
-    await expectWorkouts({ end_date: '2026-10-08' }, [...todayIds, 'before-start', 'yesterday', 'six-days-ago', 'eight-days-ago']);
+    await expectWorkouts({ end_date: '2026-10-08' }, [...todayIds, 'before-start', 'yesterday', 'six-days-ago', 'eight-days-ago'],
+      ['2026-09-30T14:00:00.000Z', TODAY_LAST_MS]);
   });
   it('keeps unfiltered results and the existing stats fetch limit', async () => {
-    await expectWorkouts({}, [...fixtures].reverse().map(workout => workout.id));
+    await expectWorkouts({}, [...fixtures].reverse().map(workout => workout.id),
+      ['2026-09-30T14:00:00.000Z', '2026-10-09T04:00:00.000Z']);
     if (tool === 'peloton_workout_stats') expect(recent).toHaveBeenCalledExactlyOnceWith(100);
   });
   it('uses explicit timed inputs as exact instants, including the given end instant', async () => {
-    await expectWorkouts({ start_date: '2026-10-08T10:00:00-04:00', end_date: '2026-10-08T10:00:00-04:00' }, ['today-ride']);
+    await expectWorkouts({ start_date: '2026-10-08T10:00:00-04:00', end_date: '2026-10-08T10:00:00-04:00' }, ['today-ride'],
+      ['2026-10-08T14:00:00.000Z', '2026-10-08T14:00:00.000Z']);
   });
   it('does not floor a fractional timed start or expand a timed end to a whole day', async () => {
-    await expectWorkouts({ start_date: '2026-10-08T14:00:00.500Z', end_date: '2026-10-09T03:30:00Z' }, ['new-york-2330']);
+    await expectWorkouts({ start_date: '2026-10-08T14:00:00.500Z', end_date: '2026-10-09T03:30:00Z' }, ['new-york-2330'],
+      ['2026-10-08T14:00:00.500Z', '2026-10-09T03:30:00.000Z']);
   });
   it.each(['2026-02-31', '2026-02-29', '2026-13-01', '2026-04-31', '2026-02-31T12:00:00Z'])('rejects invalid calendar date %s before fetching', async value => {
     expect(await call({ start_date: value })).toContain(`Invalid calendar date: ${value}`);
@@ -120,6 +130,6 @@ describe.each(['peloton_get_workouts', 'peloton_workout_stats'] as const)('%s ca
     const result = JSON.parse(await call({ start_date: day, end_date: day }));
     expect(result.total_workouts).toBe(2);
     if (tool === 'peloton_get_workouts') expect(result.workouts.map((workout: { id: string }) => workout.id)).toEqual(['last', 'first']);
-    else { expect(result.period_start).toBe(start.replace('Z', '.000Z')); expect(result.period_end).toBe(new Date((endSeconds - 1) * 1000).toISOString()); }
+    else { expect(result.period_start).toBe(start.replace('Z', '.000Z')); expect(result.period_end).toBe(new Date(endSeconds * 1000 - 1).toISOString()); }
   });
 });

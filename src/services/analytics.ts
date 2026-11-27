@@ -181,16 +181,21 @@ export function calculateWorkoutStats(
     disciplines[discipline] = currentCount + 1;
   }
 
-  // Get date range
+  // Report the requested bounds; only a missing bound falls back to the workouts (or now).
   const timestamps = filtered.map(w => w.created_at).sort((a, b) => a - b);
   const firstTimestamp = timestamps[0];
   const lastTimestamp = timestamps[timestamps.length - 1];
-  const periodStart = firstTimestamp !== undefined
-    ? new Date(firstTimestamp * 1000).toISOString()
-    : new Date().toISOString();
-  const periodEnd = lastTimestamp !== undefined
-    ? new Date(lastTimestamp * 1000).toISOString()
-    : new Date().toISOString();
+  const periodStart = startDate
+    ? startDate.toISOString()
+    : firstTimestamp !== undefined
+      ? new Date(firstTimestamp * 1000).toISOString()
+      : new Date().toISOString();
+  // period_end is the last included instant, so step back 1 ms from an exclusive end.
+  const periodEnd = endDate
+    ? new Date(endDate.getTime() - (endExclusive ? 1 : 0)).toISOString()
+    : lastTimestamp !== undefined
+      ? new Date(lastTimestamp * 1000).toISOString()
+      : new Date().toISOString();
 
   return {
     total_workouts: totalWorkouts,
