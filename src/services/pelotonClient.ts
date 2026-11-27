@@ -9,7 +9,7 @@ import {
 } from '../constants.js';
 import { CacheItem, PelotonUserProfile, PelotonWorkout, WorkoutSearchParams } from '../types/index.js';
 import { isError, PelotonApiError, PelotonAuthError, PelotonRateLimitError } from '../types/errors.js';
-import { upsertWorkout, getRecentWorkoutsFromDB, getWorkoutCount } from '../db/queries.js';
+import { upsertWorkout, getRecentWorkoutsFromDB } from '../db/queries.js';
 import {
   PelotonMeResponseSchema,
   PelotonWorkoutResponseSchema,
@@ -39,6 +39,8 @@ type WorkoutPagination = Pick<(typeof PelotonWorkoutsListResponseSchema)['_outpu
 
 export interface WorkoutWindowOptions {
   endExclusive?: boolean;
+  /** Check the deduplicated workouts inside the window after each page. */
+  stopWhen?: (workouts: PelotonWorkout[]) => boolean;
   /** Opt in to partial history with a visible note; chart callers require complete history. */
   onPartial?: (note: string) => void;
 }
@@ -502,7 +504,7 @@ export class PelotonClient {
     return { ...parsed.data, data: workouts };
   }
 
-  /** Fetch a complete window, rather than truncating active users at a fixed workout limit. */
+  /** Fetch a complete window unless the caller supplies a stopping condition. */
   async getWorkoutsInWindow(start: Date, end: Date, options: WorkoutWindowOptions = {}): Promise<PelotonWorkout[]> {
     const startSeconds = start.getTime() / 1000;
     const endSeconds = end.getTime() / 1000;
@@ -510,6 +512,8 @@ export class PelotonClient {
       throw new RangeError('Invalid workout window');
     }
     const workouts = new Map<string, PelotonWorkout>();
+    const range = { startDate: start, endDate: end, endExclusive: options.endExclusive ?? false };
+    const inWindow = (workout: PelotonWorkout) => matchesWorkoutDateRange(workout.created_at, range);
     const incomplete = (reason: string): void => {
       if (!options.onPartial) throw new PelotonApiError(reason, 200, '/api/user/<redacted>/workouts');
       options.onPartial(`Partial data: ${reason}; totals may be incomplete.`);
@@ -534,6 +538,7 @@ export class PelotonClient {
         incomplete('Workout pagination made no progress');
         break;
       }
+      if (options.stopWhen?.([...workouts.values()].filter(inWindow))) break;
       if (
         // The API sorts newest first; once this page crosses the start, later pages are older.
         response.data.some(workout => workout.created_at < startSeconds) ||
@@ -544,9 +549,7 @@ export class PelotonClient {
       if (response.show_next === undefined && response.page_count === undefined &&
           response.total === undefined && response.data.length < 100) break;
     }
-    return [...workouts.values()].filter(w => matchesWorkoutDateRange(w.created_at, {
-      startDate: start, endDate: end, endExclusive: options.endExclusive ?? false,
-    }));
+    return [...workouts.values()].filter(inWindow);
   }
 
   /** Account-level Body activity. Never persist or cache the response's workout list. */
@@ -652,53 +655,38 @@ export class PelotonClient {
     return profile;
   }
 
-  /**
-   * Search workouts by filters.
-   * Checks DB first, falls back to API if DB is empty or data is stale.
-   */
+  /** Search API workouts, with an offline DB fallback for undated searches. */
   async searchWorkouts(params: WorkoutSearchParams): Promise<PelotonWorkout[]> {
-    if (!this.userId) {
-      await this.testConnection();
-    }
-
-    const dbCount = await getWorkoutCount();
+    const { startDate, endDate, limit } = params;
+    const discipline = params.discipline?.toLowerCase();
+    const instructor = params.instructor?.toLowerCase();
+    const matchesFilters = (workout: PelotonWorkout) =>
+      (!discipline || workout.fitness_discipline.toLowerCase() === discipline) &&
+      (!instructor || (workout.ride?.instructor?.name ?? workout.instructor?.name ?? '')
+        .toLowerCase().includes(instructor));
     let workouts: PelotonWorkout[];
-    const hasFilters = Boolean(
-      params.discipline || params.instructor || params.startDate || params.endDate
-    );
-    const fetchSize = hasFilters ? FILTERED_WORKOUT_FETCH_SIZE : (params.limit ?? 50);
 
-    const now = Math.floor(Date.now() / 1000);
-    const thirtyMinAgo = now - 1800;
-
-    if (dbCount > 0 && (!params.startDate || params.startDate.getTime() / 1000 < thirtyMinAgo)) {
-      console.error(`[DB] Using database for workout search (${dbCount} workouts cached)`);
-      workouts = await this.getWorkoutsFromDB(fetchSize);
+    if (startDate || endDate) {
+      const options: WorkoutWindowOptions = { endExclusive: params.endExclusive ?? false };
+      if (!startDate && limit !== undefined && limit >= 0) {
+        options.stopWhen = inWindow => inWindow.filter(matchesFilters).length >= limit;
+      }
+      workouts = await this.getWorkoutsInWindow(startDate ?? new Date(0), endDate ?? new Date(), options);
+      console.error('[API] Using workout window for workout search');
     } else {
-      workouts = await this.getRecentWorkouts(fetchSize);
+      const fetchSize = discipline || instructor ? FILTERED_WORKOUT_FETCH_SIZE : (limit ?? 50);
+      try {
+        workouts = await this.getRecentWorkouts(fetchSize);
+        console.error('[API] Using recent workouts for workout search');
+      } catch (error: unknown) {
+        workouts = await this.getWorkoutsFromDB(fetchSize);
+        if (workouts.length === 0) throw error;
+        console.error('[DB fallback] Using database for workout search');
+      }
     }
 
-    let filtered = workouts;
-
-    if (params.discipline) {
-      const disciplineFilter = params.discipline.toLowerCase();
-      filtered = filtered.filter(
-        (workout) => workout.fitness_discipline.toLowerCase() === disciplineFilter
-      );
-    }
-
-    if (params.instructor) {
-      const instructorFilter = params.instructor.toLowerCase();
-      filtered = filtered.filter((workout) =>
-        (workout.ride?.instructor?.name ?? workout.instructor?.name ?? '')
-          .toLowerCase()
-          .includes(instructorFilter)
-      );
-    }
-
-    filtered = filtered.filter(workout => matchesWorkoutDateRange(workout.created_at, params));
-
-    return params.limit === undefined ? filtered : filtered.slice(0, params.limit);
+    const filtered = workouts.filter(matchesFilters);
+    return limit === undefined ? filtered : filtered.slice(0, limit);
   }
 
   /**

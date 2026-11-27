@@ -278,8 +278,13 @@ describe('PelotonClient', () => {
 
   it('searchWorkouts filters by endDate', async () => {
     nock(PELOTON_API_URL).get('/api/me').reply(200, { username: 'testuser', id: 'user123' });
-    await upsertWorkout(makeMockWorkout({ id: 'old', created_at: 1_600_000_000 }));
-    await upsertWorkout(makeMockWorkout({ id: 'new', created_at: 1_700_000_000 }));
+    nock(PELOTON_API_URL)
+      .get('/api/user/user123/workouts')
+      .query(true)
+      .reply(200, { data: [
+        makeMockWorkout({ id: 'new', created_at: 1_700_000_000 }),
+        makeMockWorkout({ id: 'old', created_at: 1_600_000_000 }),
+      ] });
 
     const client = new PelotonClient('eyJhbGciOiJSUzI1NiJ9.fake.token');
     const endDate = new Date(1_650_000_000 * 1000);
@@ -311,6 +316,118 @@ describe('PelotonClient', () => {
     expect(result[0]?.id).toBe('alex-ride');
   });
 
+  describe('searchWorkouts with a stale DB', () => {
+    const startDate = new Date('2026-11-19T05:00:00Z');
+    const endDate = new Date('2026-11-26T05:00:00Z');
+    const window = { startDate, endDate, endExclusive: true, limit: 50 };
+    const endSeconds = endDate.getTime() / 1000;
+    const windowWorkouts = [
+      makeMockWorkout({ id: 'nov-25-yoga', created_at: Date.parse('2026-11-25T17:00:00Z') / 1000, fitness_discipline: 'yoga' }),
+      makeMockWorkout({ id: 'nov-20-ride', created_at: Date.parse('2026-11-20T17:00:00Z') / 1000 }),
+    ];
+    let client: PelotonClient;
+
+    beforeEach(async () => {
+      await upsertWorkout(makeMockWorkout({ id: 'cached-nov-12', created_at: Date.parse('2026-11-12T17:00:00Z') / 1000 }));
+      nock(PELOTON_API_URL).get('/api/me').reply(200, { username: 'testuser', id: 'user123' });
+      client = new PelotonClient('eyJhbGciOiJSUzI1NiJ9.fake.token');
+    });
+
+    function mockWorkoutPages(workouts: ReturnType<typeof makeMockWorkout>[]) {
+      const requestedPages: number[] = [];
+      nock(PELOTON_API_URL)
+        .persist()
+        .get('/api/user/user123/workouts')
+        .query(query => query.limit === '100')
+        .reply(200, uri => {
+          const page = Number(new URL(uri, PELOTON_API_URL).searchParams.get('page'));
+          requestedPages.push(page);
+          return { data: workouts.slice(page * 100, (page + 1) * 100), total: workouts.length };
+        });
+      return requestedPages;
+    }
+
+    it('returns API workouts for a date window missing from the DB', async () => {
+      mockWorkoutPages(windowWorkouts);
+
+      const result = await client.searchWorkouts(window);
+
+      expect(result.map(workout => workout.id)).toEqual(windowWorkouts.map(workout => workout.id));
+    });
+
+    it('filters API workouts by discipline within the date window', async () => {
+      mockWorkoutPages([
+        makeMockWorkout({ id: 'outside-yoga', created_at: endSeconds + 1, fitness_discipline: 'yoga' }),
+        ...windowWorkouts,
+      ]);
+
+      const result = await client.searchWorkouts({ ...window, discipline: 'yoga' });
+
+      expect(result.map(workout => workout.id)).toEqual(['nov-25-yoga']);
+    });
+
+    it('stops an end-date-only search after paging for three workouts matching both filters', async () => {
+      const history = Array.from({ length: 301 }, (_, index) => makeMockWorkout({
+        id: `workout-${index}`,
+        created_at: endSeconds + 3 - index,
+        fitness_discipline: index === 5 ? 'cycling' : 'yoga',
+        instructor: { id: 'i1', name: [0, 5, 6, 101, 102, 103].includes(index) ? 'Alex' : 'Robin' },
+      }));
+      const requestedPages = mockWorkoutPages(history);
+
+      const result = await client.searchWorkouts({ endDate, discipline: 'yoga', instructor: 'alex', limit: 3 });
+
+      expect(result.map(workout => workout.id)).toEqual(['workout-6', 'workout-101', 'workout-102']);
+      expect(requestedPages).toEqual([0, 1]);
+    });
+
+    it('includes a workout at the exact end date only when endExclusive is false', async () => {
+      mockWorkoutPages([makeMockWorkout({ id: 'at-end', created_at: endSeconds }), ...windowWorkouts]);
+
+      const exclusive = await client.searchWorkouts(window);
+      const inclusive = await client.searchWorkouts({ ...window, endExclusive: false });
+
+      expect(exclusive.map(workout => workout.id)).toEqual(['nov-25-yoga', 'nov-20-ride']);
+      expect(inclusive.map(workout => workout.id)).toEqual(['at-end', 'nov-25-yoga', 'nov-20-ride']);
+    });
+
+    it('returns all 135 workouts across API pages within the date window', async () => {
+      const workouts = Array.from({ length: 135 }, (_, index) => makeMockWorkout({
+        id: `workout-${index}`,
+        created_at: endSeconds - 1 - index,
+      }));
+      const requestedPages = mockWorkoutPages(workouts);
+
+      const result = await client.searchWorkouts({ ...window, limit: 150 });
+
+      expect(result.map(workout => workout.id)).toEqual(workouts.map(workout => workout.id));
+      expect(requestedPages).toEqual([0, 1]);
+    });
+
+    it('falls back to DB rows when the API fails and no dates are set', async () => {
+      const api = nock(PELOTON_API_URL)
+        .get('/api/user/user123/workouts')
+        .query(true)
+        .reply(503);
+
+      const result = await client.searchWorkouts({ limit: 50 });
+
+      expect(result.map(workout => workout.id)).toEqual(['cached-nov-12']);
+      expect(api.isDone()).toBe(true);
+    });
+
+    it('returns newer API data over stale DB rows when no dates are set', async () => {
+      nock(PELOTON_API_URL)
+        .get('/api/user/user123/workouts')
+        .query(true)
+        .reply(200, { data: windowWorkouts });
+
+      const result = await client.searchWorkouts({ limit: 50 });
+
+      expect(result.map(workout => workout.id)).toEqual(windowWorkouts.map(workout => workout.id));
+    });
+  });
+
   it('getUserProfile skips testConnection when userId is already set', async () => {
     nock(PELOTON_API_URL)
       .get('/api/me')
@@ -338,8 +455,13 @@ describe('PelotonClient', () => {
 
   it('searchWorkouts handles startDate filter', async () => {
     nock(PELOTON_API_URL).get('/api/me').reply(200, { username: 'testuser', id: 'user123' });
-    await upsertWorkout(makeMockWorkout({ id: 'old-workout', created_at: 1_600_000_000 }));
-    await upsertWorkout(makeMockWorkout({ id: 'new-workout', created_at: 1_700_000_000 }));
+    nock(PELOTON_API_URL)
+      .get('/api/user/user123/workouts')
+      .query(true)
+      .reply(200, { data: [
+        makeMockWorkout({ id: 'new-workout', created_at: 1_700_000_000 }),
+        makeMockWorkout({ id: 'old-workout', created_at: 1_600_000_000 }),
+      ] });
 
     const client = new PelotonClient('eyJhbGciOiJSUzI1NiJ9.fake.token');
     const startDate = new Date(1_650_000_000 * 1000);

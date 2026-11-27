@@ -71,7 +71,8 @@ describe.each(['peloton_get_workouts', 'peloton_workout_stats'] as const)('%s ca
     await expectWorkouts({ start_date: '2026-10-02', end_date: '2026-10-08' }, [...todayIds, 'before-start', 'yesterday', 'six-days-ago']);
   });
   it('supports a start-only filter at local midnight', async () => {
-    await expectWorkouts({ start_date: '2026-10-08' }, ['exclusive-end', ...todayIds]);
+    const ids = tool === 'peloton_get_workouts' ? todayIds : ['exclusive-end', ...todayIds];
+    await expectWorkouts({ start_date: '2026-10-08' }, ids);
   });
   it('supports an end-only filter through the last second of the local day', async () => {
     await expectWorkouts({ end_date: '2026-10-08' }, [...todayIds, 'before-start', 'yesterday', 'six-days-ago', 'eight-days-ago']);
