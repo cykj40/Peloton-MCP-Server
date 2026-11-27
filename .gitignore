@@ -20,3 +20,9 @@ coverage/
 
 .claude/settings.local.json
 coverage-report.txt
+
+plan.md
+*.md
+
+claude.md
+
