@@ -1,5 +1,6 @@
 import { vi } from 'vitest';
 import { handleWorkoutTool } from '../../tools/workouts.js';
+import type { WorkoutSearchParams } from '../../types/index.js';
 import { makeMockWorkout } from '../fixtures.js';
 
 describe('handleWorkoutTool', () => {
@@ -22,6 +23,36 @@ describe('handleWorkoutTool', () => {
     const parsed = JSON.parse(result.content[0]?.text ?? '{}') as { total_workouts: number; workouts: unknown[] };
     expect(parsed.total_workouts).toBe(1);
     expect(Array.isArray(parsed.workouts)).toBe(true);
+  });
+
+  it.each([
+    { format: 'markdown', args: { response_format: 'markdown' } },
+    { format: 'response_format=json', args: { response_format: 'json' } },
+    { format: 'json_response=true', args: { json_response: true } },
+  ] as const)('shows the fallback note only for cached results in $format', async ({ format, args }) => {
+    const note = 'Peloton API unavailable - showing cached workouts, which may be stale.';
+    const workouts = [makeMockWorkout({ id: 'w1' })];
+    const client = {
+      searchWorkouts: vi.fn()
+        .mockResolvedValueOnce(workouts)
+        .mockImplementationOnce(async ({ onFallback }: WorkoutSearchParams) => {
+          onFallback?.(note);
+          return workouts;
+        }),
+    } as unknown as Parameters<typeof handleWorkoutTool>[2];
+
+    const fresh = await handleWorkoutTool('peloton_get_workouts', { ...args, limit: 10 }, client);
+    const cached = await handleWorkoutTool('peloton_get_workouts', { ...args, limit: 10 }, client);
+
+    expect(fresh.content).toHaveLength(1);
+    expect(fresh.content[0]?.text).not.toContain(note);
+    if (format === 'markdown') {
+      expect(cached.content).toHaveLength(1);
+      expect(cached.content[0]?.text?.trimEnd()).toBe(`${fresh.content[0]?.text?.trimEnd()}\n\n${note}`);
+    } else {
+      expect(cached.content).toEqual([...fresh.content, { type: 'text', text: note }]);
+      expect(cached.structuredContent).toEqual(fresh.structuredContent);
+    }
   });
 
   it.each([

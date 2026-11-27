@@ -4,6 +4,7 @@ import { PELOTON_API_URL } from '../constants.js';
 import { getWorkoutById, getWorkoutCount, upsertWorkout } from '../db/queries.js';
 import { PelotonClient } from '../services/pelotonClient.js';
 import { saveToken, type PelotonAuthToken } from '../services/tokenStore.js';
+import { PelotonAuthError, PelotonRateLimitError } from '../types/errors.js';
 import { makeMockWorkout } from './fixtures.js';
 import { setupTestDb, teardownTestDb } from './testDb.js';
 
@@ -317,6 +318,7 @@ describe('PelotonClient', () => {
   });
 
   describe('searchWorkouts with a stale DB', () => {
+    const fallbackNote = 'Peloton API unavailable - showing cached workouts, which may be stale.';
     const startDate = new Date('2026-11-19T05:00:00Z');
     const endDate = new Date('2026-11-26T05:00:00Z');
     const window = { startDate, endDate, endExclusive: true, limit: 50 };
@@ -425,6 +427,94 @@ describe('PelotonClient', () => {
       const result = await client.searchWorkouts({ limit: 50 });
 
       expect(result.map(workout => workout.id)).toEqual(windowWorkouts.map(workout => workout.id));
+    });
+
+    it.each([401, 403])('rejects HTTP %i on an undated search despite cached rows', async status => {
+      const api = nock(PELOTON_API_URL)
+        .get('/api/user/user123/workouts')
+        .query(true)
+        .reply(status);
+
+      await expect(client.searchWorkouts({})).rejects.toMatchObject({ name: 'PelotonApiError', status });
+      expect(api.isDone()).toBe(true);
+    });
+
+    it('rethrows a token error unchanged on an undated search despite cached rows', async () => {
+      const authError = new PelotonAuthError('Peloton token is expired');
+      vi.spyOn(client, 'getRecentWorkouts').mockRejectedValue(authError);
+
+      await expect(client.searchWorkouts({})).rejects.toBe(authError);
+    });
+
+    it('rejects rate limits on an undated filtered search despite cached rows', async () => {
+      const api = nock(PELOTON_API_URL)
+        .get('/api/user/user123/workouts')
+        .query(true)
+        .reply(429, { message: 'rate limit' }, { 'retry-after': '120' });
+
+      await expect(client.searchWorkouts({ discipline: 'cycling' })).rejects.toBeInstanceOf(PelotonRateLimitError);
+      expect(api.isDone()).toBe(true);
+    });
+
+    it.each(['HTTP 503', 'a network error'])('returns cached rows and reports fallback once after %s', async failure => {
+      const request = nock(PELOTON_API_URL).get('/api/user/user123/workouts').query(true);
+      const api = failure === 'HTTP 503'
+        ? request.reply(503)
+        : request.replyWithError(Object.assign(new Error('Connection reset'), { code: 'ECONNRESET' }));
+      const onFallback = vi.fn();
+
+      const result = await client.searchWorkouts({ limit: 50, onFallback });
+
+      expect(api.isDone()).toBe(true);
+      expect(result.map(workout => workout.id)).toEqual(['cached-nov-12']);
+      expect(onFallback).toHaveBeenCalledExactlyOnceWith(fallbackNote);
+    });
+
+    it('pages undated discipline searches in hundreds and stops after three matches', async () => {
+      const history = Array.from({ length: 301 }, (_, index) => makeMockWorkout({
+        id: `workout-${index}`,
+        created_at: 1_700_000_000 - index,
+        fitness_discipline: [6, 101, 102, 103].includes(index) ? 'yoga' : 'cycling',
+      }));
+      const requestedPages = mockWorkoutPages(history);
+      const onFallback = vi.fn();
+
+      const result = await client.searchWorkouts({ discipline: 'yoga', limit: 3, onFallback });
+
+      expect(result.map(workout => workout.id)).toEqual(['workout-6', 'workout-101', 'workout-102']);
+      expect(requestedPages).toEqual([0, 1]);
+      expect(onFallback).not.toHaveBeenCalled();
+    });
+
+    it('defaults undated instructor searches to fifty matches', async () => {
+      const history = Array.from({ length: 201 }, (_, index) => makeMockWorkout({
+        id: `workout-${index}`,
+        created_at: 1_700_000_000 - index,
+        instructor: { id: 'i1', name: index < 40 ? 'Robin' : 'Alex' },
+      }));
+      const requestedPages = mockWorkoutPages(history);
+
+      const result = await client.searchWorkouts({ instructor: 'alex' });
+
+      expect(result.map(workout => workout.id)).toEqual(history.slice(40, 90).map(workout => workout.id));
+      expect(requestedPages).toEqual([0]);
+    });
+
+    it('filters cached rows and applies the limit before returning with a fallback note', async () => {
+      const timestamp = Date.parse('2026-11-11T17:00:00Z') / 1000;
+      await upsertWorkout(makeMockWorkout({ id: 'cached-yoga', created_at: timestamp, fitness_discipline: 'yoga' }));
+      await upsertWorkout(makeMockWorkout({ id: 'older-yoga', created_at: timestamp - 1, fitness_discipline: 'yoga' }));
+      const api = nock(PELOTON_API_URL)
+        .get('/api/user/user123/workouts')
+        .query(query => query.limit === '100' && query.page === '0')
+        .reply(503);
+      const onFallback = vi.fn();
+
+      const result = await client.searchWorkouts({ discipline: 'yoga', limit: 1, onFallback });
+
+      expect(result.map(workout => workout.id)).toEqual(['cached-yoga']);
+      expect(api.isDone()).toBe(true);
+      expect(onFallback).toHaveBeenCalledExactlyOnceWith(fallbackNote);
     });
   });
 

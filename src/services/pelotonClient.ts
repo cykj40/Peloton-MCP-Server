@@ -657,32 +657,39 @@ export class PelotonClient {
 
   /** Search API workouts, with an offline DB fallback for undated searches. */
   async searchWorkouts(params: WorkoutSearchParams): Promise<PelotonWorkout[]> {
-    const { startDate, endDate, limit } = params;
+    const { startDate, endDate } = params;
+    const hasDates = Boolean(startDate || endDate);
     const discipline = params.discipline?.toLowerCase();
     const instructor = params.instructor?.toLowerCase();
+    const hasWorkoutFilters = Boolean(discipline || instructor);
+    const limit = params.limit ?? (!hasDates && hasWorkoutFilters ? 50 : undefined);
     const matchesFilters = (workout: PelotonWorkout) =>
       (!discipline || workout.fitness_discipline.toLowerCase() === discipline) &&
       (!instructor || (workout.ride?.instructor?.name ?? workout.instructor?.name ?? '')
         .toLowerCase().includes(instructor));
     let workouts: PelotonWorkout[];
 
-    if (startDate || endDate) {
-      const options: WorkoutWindowOptions = { endExclusive: params.endExclusive ?? false };
-      if (!startDate && limit !== undefined && limit >= 0) {
-        options.stopWhen = inWindow => inWindow.filter(matchesFilters).length >= limit;
-      }
-      workouts = await this.getWorkoutsInWindow(startDate ?? new Date(0), endDate ?? new Date(), options);
-      console.error('[API] Using workout window for workout search');
-    } else {
-      const fetchSize = discipline || instructor ? FILTERED_WORKOUT_FETCH_SIZE : (limit ?? 50);
-      try {
-        workouts = await this.getRecentWorkouts(fetchSize);
+    try {
+      if (hasDates || hasWorkoutFilters) {
+        const options: WorkoutWindowOptions = { endExclusive: hasDates && (params.endExclusive ?? false) };
+        if (!startDate && limit !== undefined && limit >= 0) {
+          options.stopWhen = inWindow => inWindow.filter(matchesFilters).length >= limit;
+        }
+        workouts = await this.getWorkoutsInWindow(startDate ?? new Date(0), endDate ?? new Date(), options);
+        console.error('[API] Using workout window for workout search');
+      } else {
+        workouts = await this.getRecentWorkouts(limit ?? 50);
         console.error('[API] Using recent workouts for workout search');
-      } catch (error: unknown) {
-        workouts = await this.getWorkoutsFromDB(fetchSize);
-        if (workouts.length === 0) throw error;
-        console.error('[DB fallback] Using database for workout search');
       }
+    } catch (error: unknown) {
+      if (hasDates || !(error instanceof PelotonApiError) || !(error.status === 0 || error.status >= 500)) {
+        throw error;
+      }
+      const dbFetchSize = hasWorkoutFilters ? FILTERED_WORKOUT_FETCH_SIZE : (limit ?? 50);
+      workouts = await this.getWorkoutsFromDB(dbFetchSize);
+      if (workouts.length === 0) throw error;
+      console.error('[DB fallback] Using database for workout search');
+      params.onFallback?.('Peloton API unavailable - showing cached workouts, which may be stale.');
     }
 
     const filtered = workouts.filter(matchesFilters);

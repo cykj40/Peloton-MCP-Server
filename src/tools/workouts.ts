@@ -80,9 +80,11 @@ export async function handleWorkoutTool(
     }
 
     const params = WorkoutSearchSchema.parse(args);
+    let fallbackNote: string | undefined;
     const searchParams: WorkoutSearchParams = {
       limit: params.limit,
       ...normalizeWorkoutDateRange(params.start_date, params.end_date),
+      onFallback: note => { fallbackNote = note; },
     };
     if (params.discipline) {
       searchParams.discipline = params.discipline;
@@ -91,6 +93,7 @@ export async function handleWorkoutTool(
       searchParams.instructor = params.instructor;
     }
     const workouts = await client.searchWorkouts(searchParams);
+    const noteContent = fallbackNote ? [{ type: 'text' as const, text: fallbackNote }] : [];
 
     if (params.json_response) {
       const jsonWorkouts = workouts.map((workout: PelotonWorkout) => ({
@@ -102,7 +105,7 @@ export async function handleWorkoutTool(
         output_watts: getAverageOutputWatts(workout),
       }));
       return {
-        content: [{ type: 'text', text: JSON.stringify(jsonWorkouts) }],
+        content: [{ type: 'text', text: JSON.stringify(jsonWorkouts) }, ...noteContent],
       };
     }
 
@@ -132,6 +135,7 @@ export async function handleWorkoutTool(
               2
             ),
           },
+          ...noteContent,
         ],
         structuredContent: {
           total_workouts: formattedWorkouts.length,
@@ -156,6 +160,8 @@ export async function handleWorkoutTool(
         markdown += `- **Calories:** ${workout.calories}\n\n`;
       }
     }
+
+    if (fallbackNote) markdown = `${markdown.trimEnd()}\n\n${fallbackNote}\n`;
 
     return {
       content: [

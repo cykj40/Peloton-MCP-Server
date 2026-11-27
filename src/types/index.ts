@@ -49,6 +49,7 @@ export interface WorkoutSearchParams extends WorkoutDateRange {
   discipline?: string;
   instructor?: string;
   limit?: number;
+  onFallback?: (note: string) => void;
 }
 
 export interface MuscleGroupData {
