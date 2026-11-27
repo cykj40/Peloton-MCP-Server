@@ -167,11 +167,18 @@ export function calculateWorkoutStats(
   // Calculate totals
   const totalWorkouts = filtered.length;
   const totalDuration = filtered.reduce((sum, w) => sum + w.duration, 0);
-  const totalCalories = filtered.reduce((sum, w) => sum + (w.calories || 0), 0);
+  let totalCalories = 0;
+  let workoutsWithCalories = 0;
+  for (const workout of filtered) {
+    if (workout.calories !== null) {
+      totalCalories += workout.calories;
+      workoutsWithCalories++;
+    }
+  }
 
   // Calculate averages
   const avgDuration = totalWorkouts > 0 ? totalDuration / totalWorkouts : 0;
-  const avgCalories = totalWorkouts > 0 ? totalCalories / totalWorkouts : 0;
+  const avgCalories = workoutsWithCalories > 0 ? totalCalories / workoutsWithCalories : 0;
 
   // Group by discipline
   const disciplines: Record<string, number> = {};
@@ -201,6 +208,7 @@ export function calculateWorkoutStats(
     total_workouts: totalWorkouts,
     total_duration: totalDuration,
     total_calories: totalCalories,
+    workouts_without_calories: totalWorkouts - workoutsWithCalories,
     avg_duration: Math.round(avgDuration),
     avg_calories: Math.round(avgCalories),
     disciplines,

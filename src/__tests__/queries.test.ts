@@ -27,6 +27,19 @@ describe('db queries', () => {
     await teardownTestDb();
   });
 
+  it('writes distinct SQL values for missing calories and zero calories', async () => {
+    await upsertWorkout(makeMockWorkout({ id: 'missing', calories: null }));
+    await upsertWorkout(makeMockWorkout({ id: 'zero', calories: 0 }));
+    const { rows } = await getDatabase().execute('SELECT calories FROM workouts ORDER BY id');
+    expect(rows.map(row => row.calories)).toEqual([null, 0]);
+  });
+
+  it('round-trips a workout with null calories through the recent-workout cache', async () => {
+    const workout = makeMockWorkout({ calories: null });
+    await upsertWorkout(workout);
+    expect(await getRecentWorkoutsFromDB(1)).toEqual([workout]);
+  });
+
   it('upsertWorkout inserts then updates one record', async () => {
     await upsertWorkout(makeMockWorkout({ id: 'w1', name: 'Old Name' }));
     await upsertWorkout(makeMockWorkout({ id: 'w1', name: 'New Name' }));

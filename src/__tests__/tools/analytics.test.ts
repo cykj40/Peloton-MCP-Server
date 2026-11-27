@@ -50,6 +50,18 @@ describe('handleAnalyticsTool', () => {
     expect(parsed.muscle_impact).toBeDefined();
   });
 
+  it('shows missing calorie counts under Totals only when positive', async () => {
+    const client = {
+      getWorkoutsInWindow: vi.fn()
+        .mockResolvedValueOnce([makeMockWorkout({ calories: 0 })])
+        .mockResolvedValueOnce([makeMockWorkout({ calories: null })]),
+    } as unknown as Parameters<typeof handleAnalyticsTool>[2];
+    const stats = () => handleAnalyticsTool('peloton_workout_stats', { response_format: 'markdown' }, client);
+    expect((await stats()).content[0]?.text).not.toContain('without calorie data');
+    const totals = (await stats()).content[0]?.text?.split('## Totals')[1]?.split('## Averages')[0];
+    expect(totals).toContain('- **Workouts without calorie data:** 1');
+  });
+
   it('handles peloton_workout_stats markdown and json', async () => {
     const client = {
       getWorkoutsInWindow: vi.fn().mockResolvedValue(workouts),

@@ -20,7 +20,7 @@ export const PelotonWorkoutResponseSchema = z.object({
   duration: z.number().optional().default(0),
   created_at: z.number(),
   total_work: z.number().optional(),
-  calories: z.number().optional(),
+  calories: z.number().nullish(),
   status: z.string().optional(),
   ride: z.object({
     id: z.string().min(1).optional(),

@@ -6,7 +6,7 @@ export interface PelotonWorkout {
   name: string;
   duration: number; // seconds
   created_at: number; // Unix timestamp - CRITICAL for glucose correlation
-  calories: number;
+  calories: number | null;
   fitness_discipline: Discipline | string;
   instructor?: {
     name: string;
@@ -67,6 +67,7 @@ export interface WorkoutStats {
   total_workouts: number;
   total_duration: number; // seconds
   total_calories: number;
+  workouts_without_calories: number;
   avg_duration: number;
   avg_calories: number;
   disciplines: {

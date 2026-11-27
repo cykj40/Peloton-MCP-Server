@@ -99,6 +99,20 @@ describe('analytics service', () => {
   });
 
   describe('calculateWorkoutStats', () => {
+    it('averages recorded calories including zero', () => {
+      const workouts = [100, null, 0, 200].map(calories => makeMockWorkout({ calories }));
+      expect(calculateWorkoutStats(workouts)).toMatchObject({
+        total_calories: 300, avg_calories: 100, workouts_without_calories: 1,
+      });
+    });
+
+    it('counts all missing readings when no calories were recorded', () => {
+      const workouts = ['a', 'b'].map(id => makeMockWorkout({ id, calories: null }));
+      expect(calculateWorkoutStats(workouts)).toMatchObject({
+        total_calories: 0, avg_calories: 0, workouts_without_calories: 2,
+      });
+    });
+
     it('calculates totals, averages, discipline grouping, and date filters', () => {
       const now = Math.floor(Date.now() / 1000);
       const workouts = [

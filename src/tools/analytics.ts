@@ -217,8 +217,11 @@ export async function handleAnalyticsTool(
       markdown += `## Totals\n`;
       markdown += `- **Total Workouts:** ${stats.total_workouts}\n`;
       markdown += `- **Total Duration:** ${Math.round(stats.total_duration / 60)} minutes\n`;
-      markdown += `- **Total Calories:** ${stats.total_calories}\n\n`;
-      markdown += `## Averages\n`;
+      markdown += `- **Total Calories:** ${stats.total_calories}\n`;
+      if (stats.workouts_without_calories > 0) {
+        markdown += `- **Workouts without calorie data:** ${stats.workouts_without_calories}\n`;
+      }
+      markdown += `\n## Averages\n`;
       markdown += `- **Avg Duration:** ${Math.round(stats.avg_duration / 60)} minutes\n`;
       markdown += `- **Avg Calories:** ${stats.avg_calories}\n\n`;
       markdown += `## Disciplines\n`;

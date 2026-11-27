@@ -126,6 +126,22 @@ describe('PelotonClient', () => {
     expect((await getWorkoutById('workout-1'))?.ride?.id).toBe('ride-1');
   });
 
+  it('maps absent, zero, and fractional calories distinctly', async () => {
+    const base = { fitness_discipline: 'cycling', created_at: 1_700_000_000 };
+    nock(PELOTON_API_URL).get('/api/me').reply(200, { username: 'testuser', id: 'user123' });
+    nock(PELOTON_API_URL).get('/api/user/user123/workouts').query(true).reply(200, {
+      data: [
+        { ...base, id: 'missing' },
+        { ...base, id: 'zero', calories: 0 },
+        { ...base, id: 'fractional', calories: 123.4 },
+      ],
+    });
+
+    const client = new PelotonClient('eyJhbGciOiJSUzI1NiJ9.fake.token');
+    const workouts = await client.getRecentWorkouts(3);
+    expect(workouts.map(workout => workout.calories)).toEqual([null, 0, 123.4]);
+  });
+
   it('getRecentWorkouts sends peloton_session_id cookie when available', async () => {
     process.env.PELOTON_SESSION_COOKIE = 'session-cookie-123';
     const accessToken = 'eyJhbGciOiJSUzI1NiJ9.fake.token';

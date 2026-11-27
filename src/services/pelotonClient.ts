@@ -100,7 +100,7 @@ function mapWorkout(rawWorkout: PelotonWorkoutResponse): PelotonWorkout {
     name: rawWorkout.ride?.title ?? rawWorkout.name ?? 'Untitled Workout',
     duration: normalizedDuration,
     created_at: rawWorkout.created_at,
-    calories: rawWorkout.calories ?? 0,
+    calories: rawWorkout.calories ?? null,
     fitness_discipline: rawWorkout.fitness_discipline,
     ...(instructor ? { instructor } : {}),
     ...(rawWorkout.total_work !== undefined ? { total_work: rawWorkout.total_work } : {}),

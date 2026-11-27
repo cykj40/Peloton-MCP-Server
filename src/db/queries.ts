@@ -151,7 +151,7 @@ export async function upsertWorkout(workout: PelotonWorkout): Promise<void> {
       workout.fitness_discipline,
       workout.instructor?.name || workout.ride?.instructor?.name || null,
       workout.duration,
-      workout.calories || null,
+      workout.calories ?? null,
       workout.created_at,
       workout.total_work || null,
       null,

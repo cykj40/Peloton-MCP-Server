@@ -6,7 +6,25 @@ import {
   WorkoutStatsSchema,
 } from '../schemas/index.js';
 
+import { PelotonWorkoutsListResponseSchema } from '../schemas/api.js';
+import { StoredPelotonWorkoutSchema } from '../schemas/db.js';
+import { makeMockWorkout } from './fixtures.js';
+
 describe('schemas', () => {
+  it('accepts null and absent calories on the same API page', () => {
+    const base = { fitness_discipline: 'cycling', created_at: 1_700_000_000 };
+    const page = PelotonWorkoutsListResponseSchema.parse({
+      data: [{ ...base, id: 'null', calories: null }, { ...base, id: 'absent' }],
+    });
+    expect(page.data.map(workout => workout.calories)).toEqual([null, undefined]);
+  });
+
+  it('preserves numeric and null calories in stored workouts', () => {
+    for (const calories of [0, 12, null]) {
+      expect(StoredPelotonWorkoutSchema.parse(makeMockWorkout({ calories })).calories).toBe(calories);
+    }
+  });
+
   describe('WorkoutSearchSchema', () => {
     it('applies defaults and accepts optional fields', () => {
       const parsed = WorkoutSearchSchema.parse({});

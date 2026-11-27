@@ -4,6 +4,29 @@ import type { WorkoutSearchParams } from '../../types/index.js';
 import { makeMockWorkout } from '../fixtures.js';
 
 describe('handleWorkoutTool', () => {
+  const calorieClient = {
+    searchWorkouts: vi.fn().mockResolvedValue([
+      makeMockWorkout({ id: 'missing', calories: null }),
+      makeMockWorkout({ id: 'zero', calories: 0 }),
+    ]),
+  } as unknown as Parameters<typeof handleWorkoutTool>[2];
+
+  it.each([false, true])('preserves null and zero calories in JSON (flat=%s)', async flat => {
+    const result = await handleWorkoutTool('peloton_get_workouts', {
+      limit: 10, response_format: 'json', json_response: flat,
+    }, calorieClient);
+    const parsed = JSON.parse(result.content[0]!.text!);
+    expect(flat ? parsed : parsed.workouts).toMatchObject([{ calories: null }, { calories: 0 }]);
+  });
+
+  it('renders missing calories as n/a and measured zero as 0', async () => {
+    const result = await handleWorkoutTool('peloton_get_workouts', {
+      limit: 10, response_format: 'markdown',
+    }, calorieClient);
+    expect(result.content[0]?.text).toContain('- **Calories:** n/a');
+    expect(result.content[0]?.text).toContain('- **Calories:** 0');
+  });
+
   it('returns markdown workout details', async () => {
     const client = {
       searchWorkouts: vi.fn().mockResolvedValue([makeMockWorkout({ id: 'w1' })]),

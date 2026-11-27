@@ -9,7 +9,7 @@ export const StoredPelotonWorkoutSchema = z.object({
   name: z.string(),
   duration: z.number(),
   created_at: z.number(),
-  calories: z.number(),
+  calories: z.number().nullable(),
   fitness_discipline: z.string(),
   instructor: z
     .object({

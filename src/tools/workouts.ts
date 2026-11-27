@@ -102,6 +102,7 @@ export async function handleWorkoutTool(
         fitness_discipline: workout.fitness_discipline,
         start_time: workout.created_at,
         duration_seconds: workout.duration,
+        calories: workout.calories,
         output_watts: getAverageOutputWatts(workout),
       }));
       return {
@@ -115,7 +116,7 @@ export async function handleWorkoutTool(
       discipline: workout.fitness_discipline,
       instructor: workout.ride?.instructor?.name || workout.instructor?.name || 'Unknown',
       duration_minutes: Math.round(workout.duration / 60),
-      calories: workout.calories || 0,
+      calories: workout.calories,
       timestamp: workout.created_at,
       date: new Date(workout.created_at * 1000).toISOString(),
       human_date: formatWorkoutDate(workout.created_at),
@@ -157,7 +158,7 @@ export async function handleWorkoutTool(
         markdown += `- **Discipline:** ${workout.discipline}\n`;
         markdown += `- **Instructor:** ${workout.instructor}\n`;
         markdown += `- **Duration:** ${workout.duration_minutes} minutes\n`;
-        markdown += `- **Calories:** ${workout.calories}\n\n`;
+        markdown += `- **Calories:** ${workout.calories ?? 'n/a'}\n\n`;
       }
     }
 
